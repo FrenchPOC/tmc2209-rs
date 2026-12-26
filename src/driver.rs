@@ -11,6 +11,7 @@ use crate::registers::{
     WritableRegister,
 };
 
+use embedded_hal::delay::DelayNs;
 /// TMC2209 driver over UART.
 ///
 /// This struct provides methods for reading and writing TMC2209 registers
@@ -37,16 +38,18 @@ use crate::registers::{
 /// irun.set_irun(16).set_ihold(8);
 /// driver.write_register(&irun)?;
 /// ```
-pub struct Tmc2209<U> {
+pub struct Tmc2209<U,D:DelayNs> {
     /// UART peripheral.
     uart: U,
     /// Slave address (0-3).
     slave_addr: u8,
     /// Response reader for parsing incoming data.
     reader: ResponseReader,
+    bit_time: u32,
+    delay: D,
 }
 
-impl<U> Tmc2209<U> {
+impl<U,D:DelayNs> Tmc2209<U,D> {
     /// Create a new TMC2209 driver.
     ///
     /// # Arguments
@@ -57,12 +60,14 @@ impl<U> Tmc2209<U> {
     /// # Panics
     ///
     /// Panics if `slave_addr` is greater than 3.
-    pub fn new(uart: U, slave_addr: u8) -> Self {
+    pub fn new(uart: U,delay:D,baud_rate:u32, slave_addr: u8) -> Self {
         assert!(slave_addr <= 3, "Slave address must be 0-3");
         Self {
             uart,
             slave_addr,
             reader: ResponseReader::new(),
+            bit_time: (1_000_000 / baud_rate),
+            delay,
         }
     }
 
@@ -112,7 +117,7 @@ impl<U> Tmc2209<U> {
 // ============================================================================
 
 #[cfg(feature = "blocking")]
-impl<U, E> Tmc2209<U>
+impl<U,D:DelayNs, E> Tmc2209<U,D>
 where
     U: embedded_io::Read<Error = E> + embedded_io::Write<Error = E>,
 {
@@ -141,6 +146,7 @@ where
         // We need to skip the echo (4 bytes) and read the response (8 bytes)
         let mut echo_buf = [0u8; 4];
         self.read_exact(&mut echo_buf)?;
+        self.delay.delay_ms(4 * self.bit_time);
 
         let response = self.read_response()?;
 
@@ -197,6 +203,7 @@ where
         // Skip echo
         let mut echo_buf = [0u8; 4];
         self.read_exact(&mut echo_buf)?;
+        self.delay.delay_ms(4 * self.bit_time);
 
         let response = self.read_response()?;
         Ok(response.data())
